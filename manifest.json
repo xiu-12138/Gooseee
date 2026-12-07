@@ -1,9 +1,10 @@
-{
-    "display_name": "Tavern Sticky",
-    "loading_order": 1,
-    "requires": [],
-    "js": "index.js",
-    "css": "style.css",
-    "author": "xiu",
-    "version": "1.0.3"
-}
+   {
+       "display_name": "Tavern Sticky",
+       "loading_order": 1,
+       "requires": [],
+       "js": "index.js",
+       "css": "style.css",
+       "author": "xiu",
+       "version": "1.0.5",
+       "source": "https://github.com/xiu-12138/Gooseee"
+   }

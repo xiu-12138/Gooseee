@@ -4,7 +4,7 @@ if (!document.querySelector('script[src*="iconify-icon"]')) {
     document.head.appendChild(script);
 }
 
-const PLUGIN_VERSION = "1.0.3";
+const PLUGIN_VERSION = "1.0.5";
 
 window.historyPluginActionToken = 0;
 function getNewActionToken() {
@@ -38,14 +38,16 @@ function saveExtFolderName(v) {
 }
 
 function getTranslateConfig() {
-    const defaults = { provider: "google", lang: "zh-CN", deeplApiKey: "" };
+    const defaults = { provider: "google", lang: "zh-CN", deeplApiKey: "", deeplxUrl: "" };
     return Object.assign(defaults, JSON.parse(localStorage.getItem('tavernStickyTranslate') || '{}'));
 }
 function saveTranslateConfig(v) { localStorage.setItem('tavernStickyTranslate', JSON.stringify(v)); }
 
 function getHistoryIcons() {
     const defaults = { search: "", top: "", latest: "", bottom: "", opening: "", translate: "" };
-    return Object.assign(defaults, JSON.parse(localStorage.getItem('historySearchIcons') || '{}'));
+    let saved = JSON.parse(localStorage.getItem('historySearchIcons') || '{}');
+    if (saved.opening === 'lucide:clapperboard') saved.opening = ''; // 平滑升级旧图标
+    return Object.assign(defaults, saved);
 }
 function saveHistoryIcons(v) { localStorage.setItem('historySearchIcons', JSON.stringify(v)); }
 
@@ -102,7 +104,7 @@ function applyHistoryIcons() {
     setIcon("#history-top", icons.top, "lucide:arrow-up-to-line");
     setIcon("#history-latest-top", icons.latest, "lucide:chevrons-up");
     setIcon("#history-bottom", icons.bottom, "lucide:arrow-down-to-line");
-    setIcon("#history-opening", icons.opening, "lucide:clapperboard");
+    setIcon("#history-opening", icons.opening, "lucide:refresh-cw");
     setIcon("#history-translate", icons.translate, "lucide:languages");
 }
 
@@ -255,27 +257,15 @@ function getSwipeInfo() {
     let chat = ctx.chat;
     if (!chat || chat.length === 0) return null;
 
-    let targetId = chat.length - 1;
-    while (targetId >= 0) {
-        if (chat[targetId].swipes && chat[targetId].swipes.length > 1) {
-            break;
-        }
-        targetId--;
-    }
-    if (targetId < 0) {
-        if (chat[0]) {
-            let alt = 0;
-            try {
-                let ch = ctx.characters[ctx.characterId];
-                alt = ch && ch.data && ch.data.alternate_greetings ? ch.data.alternate_greetings.length : 0;
-            } catch(e) {}
-            return { msg: chat[0], count: Math.max(1, alt + 1), current: chat[0].swipe_id || 0, id: 0 };
-        }
-        return null;
-    }
+    let msg = chat[0];
+    let alt = 0;
+    try {
+        let ch = ctx.characters[ctx.characterId];
+        alt = ch && ch.data && ch.data.alternate_greetings ? ch.data.alternate_greetings.length : 0;
+    } catch(e) {}
+    let count = Math.max(msg.swipes ? msg.swipes.length : 1, alt + 1);
 
-    let msg = chat[targetId];
-    return { msg: msg, count: msg.swipes.length, current: msg.swipe_id || 0, id: targetId };
+    return { msg: msg, count: count, current: msg.swipe_id || 0, id: 0 };
 }
 
 async function switchOpening(targetIndex) {
@@ -284,13 +274,13 @@ async function switchOpening(targetIndex) {
     if (targetIndex < 0 || targetIndex >= info.count) return;
 
     let token = getNewActionToken();
-    let mesDom = document.querySelector(`.mes[mesid="${info.id}"]`);
+    let mesDom = document.querySelector(`.mes[mesid="0"]`);
     if (!mesDom) return;
 
     let guard = 0;
     while (guard < 300) {
         if (!isCurrentAction(token)) return;
-        let cur = SillyTavern.getContext().chat[info.id].swipe_id || 0;
+        let cur = SillyTavern.getContext().chat[0].swipe_id || 0;
         if (cur === targetIndex) break;
         let btn = cur < targetIndex ? mesDom.querySelector('.swipe_right') : mesDom.querySelector('.swipe_left');
         if (!btn) break;
@@ -313,7 +303,7 @@ function openOpeningPanel() {
     }
     panel.innerHTML = `
         <div class="opening-panel-header">
-            <span><iconify-icon icon="lucide:clapperboard" class="title-icon"></iconify-icon> 楼层回复跳转 (#${info.id}楼)</span>
+            <span><iconify-icon icon="lucide:wand-2" class="title-icon"></iconify-icon> 切换开场白 (#0楼)</span>
             <button id="opening-close" title="关闭面板">×</button>
         </div>
         <div class="opening-num-grid">${items}</div>
@@ -340,7 +330,7 @@ function addHistoryButtons() {
         <button id="history-top" title="回聊天整体顶部"></button>
         <button id="history-latest-top" title="回最新楼层顶部"></button>
         <button id="history-bottom" title="回聊天最底部"></button>
-        <button id="history-opening" title="楼层回复跳转"></button>
+        <button id="history-opening" title="开场白/重新生成"></button>
         <button id="history-translate" title="翻译输入框内容"></button>
     `;
     sendForm.appendChild(box);
@@ -375,6 +365,19 @@ function addHistoryButtons() {
 
     let openingClickTimer = null;
     document.querySelector("#history-opening").onclick = () => {
+        let ctx = SillyTavern.getContext();
+        if (!ctx || !ctx.chat || ctx.chat.length === 0) return;
+
+        if (ctx.chat.length > 1) {
+            document.dispatchEvent(new KeyboardEvent('keydown', {
+                key: 'Enter',
+                code: 'Enter',
+                ctrlKey: true,
+                bubbles: true
+            }));
+            return;
+        }
+
         if (openingClickTimer) {
             clearTimeout(openingClickTimer);
             openingClickTimer = null;
@@ -400,7 +403,7 @@ function addHistoryButtons() {
         let config = getTranslateConfig();
         let originalText = textarea.value;
 
-        if (config.provider !== 'deepl' && typeof window.translate !== "function") {
+        if (config.provider !== 'deepl' && config.provider !== 'deeplx' && config.provider !== 'google_unofficial' && typeof window.translate !== "function") {
             showHistoryToast(toasts.transNoPlugin);
             return;
         }
@@ -409,12 +412,22 @@ function addHistoryButtons() {
         try {
             let res = "";
 
-            if (config.provider === 'deepl' && config.deeplApiKey) {
+            if (config.provider === 'google_unofficial') {
+                let targetLang = config.lang;
+                let url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${targetLang}&dt=t&q=${encodeURIComponent(originalText)}`;
+                let response = await fetch(url);
+                if (response.ok) {
+                    let data = await response.json();
+                    if (data && data[0]) {
+                        res = data[0].map(item => item[0]).join('');
+                    }
+                } else {
+                    throw new Error("Google Unofficial API Request Failed: " + response.status);
+                }
+            } else if (config.provider === 'deepl' && config.deeplApiKey) {
                 let isFreeApi = config.deeplApiKey.endsWith(':fx');
                 let baseApiUrl = isFreeApi ? 'https://api-free.deepl.com/v2/translate' : 'https://api.deepl.com/v2/translate';
-
                 let apiUrl = 'https://corsproxy.io/?' + encodeURIComponent(baseApiUrl);
-
                 let targetLang = config.lang.toUpperCase();
                 if (targetLang.startsWith('ZH')) targetLang = 'ZH';
                 if (targetLang === 'EN') targetLang = 'EN-US';
@@ -439,6 +452,31 @@ function addHistoryButtons() {
                 } else {
                     throw new Error("DeepL API Request Failed: " + response.status);
                 }
+            } else if (config.provider === 'deeplx' && config.deeplxUrl) {
+                let targetLang = config.lang.toUpperCase();
+                if (targetLang.startsWith('ZH')) targetLang = 'ZH';
+                if (targetLang === 'EN') targetLang = 'EN';
+
+                let response = await fetch(config.deeplxUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        text: originalText,
+                        source_lang: "auto",
+                        target_lang: targetLang
+                    })
+                });
+
+                if (response.ok) {
+                    let data = await response.json();
+                    if (data.data) {
+                        res = data.data;
+                    } else if (data.alternatives && data.alternatives.length > 0) {
+                        res = data.alternatives[0];
+                    }
+                } else {
+                    throw new Error("DeepLX API Request Failed: " + response.status);
+                }
             } else {
                 res = await window.translate(originalText, config.lang, config.provider);
             }
@@ -446,7 +484,6 @@ function addHistoryButtons() {
             if (res) {
                 textarea.value = res;
                 textarea.dispatchEvent(new Event('input', { bubbles: true }));
-            } else {
             }
         } catch (e) {
             console.error(e);
@@ -529,6 +566,7 @@ function openHistoryPanel() {
 
         let providerOptions = `
             <option value="google" ${tCfg.provider === 'google' ? 'selected' : ''}>Google</option>
+            <option value="google_unofficial" ${tCfg.provider === 'google_unofficial' ? 'selected' : ''}>Google (非官方直连)</option>
             <option value="libre" ${tCfg.provider === 'libre' ? 'selected' : ''}>LibreTranslate</option>
             <option value="lingva" ${tCfg.provider === 'lingva' ? 'selected' : ''}>Lingva</option>
             <option value="deepl" ${tCfg.provider === 'deepl' ? 'selected' : ''}>DeepL API</option>
@@ -544,7 +582,7 @@ function openHistoryPanel() {
             <div class="scale-slider-item"><label>窗口缩放: </label><input type="range" id="slider-size" min="0.7" max="1.8" step="0.05" value="${s.size}"><span id="val-size">${s.size}</span></div>
             <div class="scale-slider-item"><label>字体大小: </label><input type="range" id="slider-font" min="0.7" max="1.8" step="0.05" value="${s.font}"><span id="val-font">${s.font}</span></div>
             <hr class="hs-divider">
-            <div class="setting-subtitle">翻译设置 (调用酒馆原生插件或直连DeepL)</div>
+            <div class="setting-subtitle">翻译设置 (调用酒馆原生插件或直连接口)</div>
             <div class="scale-slider-item">
                 <label>提供商:</label>
                 <select id="ts-translate-provider" style="flex: 1; border-radius: 6px; background: rgba(255,255,255,0.06); color: inherit; border: 1px solid rgba(255,255,255,0.1); padding: 5px;">${providerOptions}</select>
@@ -556,6 +594,12 @@ function openHistoryPanel() {
             <div class="scale-slider-item">
                 <label>DeepL Key:</label>
                 <input type="text" id="ts-translate-deepl-key" placeholder="仅在使用DeepL时生效" value="${tCfg.deeplApiKey || ''}">
+                <button id="test-deepl-btn" class="hs-btn hs-btn-secondary hs-btn-mini" style="min-width:48px;">测试</button>
+            </div>
+            <div class="scale-slider-item">
+                <label>DeepLX URL:</label>
+                <input type="text" id="ts-translate-deeplx-url" placeholder="如 http://127.0.1:1188/translate" value="${tCfg.deeplxUrl || ''}">
+                <button id="test-deeplx-btn" class="hs-btn hs-btn-secondary hs-btn-mini" style="min-width:48px;">测试</button>
             </div>
             <hr class="hs-divider">
             <div class="setting-subtitle">更新设置 (扩展文件夹名，用于在线更新)</div>
@@ -568,7 +612,7 @@ function openHistoryPanel() {
             <div class="scale-slider-item"><label>总顶:</label><input type="text" id="icon-input-top" placeholder="如 lucide:arrow-up-to-line" value="${icons.top}"></div>
             <div class="scale-slider-item"><label>新顶:</label><input type="text" id="icon-input-latest" placeholder="如 lucide:chevrons-up" value="${icons.latest}"></div>
             <div class="scale-slider-item"><label>底部:</label><input type="text" id="icon-input-bottom" placeholder="如 lucide:arrow-down-to-line" value="${icons.bottom}"></div>
-            <div class="scale-slider-item"><label>开场:</label><input type="text" id="icon-input-opening" placeholder="如 lucide:clapperboard" value="${icons.opening}"></div>
+            <div class="scale-slider-item"><label>开场/重做:</label><input type="text" id="icon-input-opening" placeholder="如 lucide:refresh-cw" value="${icons.opening}"></div>
             <div class="scale-slider-item"><label>翻译:</label><input type="text" id="icon-input-translate" placeholder="如 lucide:languages" value="${icons.translate}"></div>
             <hr class="hs-divider"><div class="setting-subtitle">弹窗文案 (留空则隐藏)</div>
             <div class="scale-slider-item"><label>空降:</label><input type="text" id="toast-input-jump" placeholder="到达楼层时的提示文案" value="${toasts.jump}"></div>
@@ -585,12 +629,50 @@ function openHistoryPanel() {
         menu.querySelector("#slider-size").oninput = (e) => { let x = getHistoryScale(); x.size = Number(e.target.value); menu.querySelector("#val-size").textContent = x.size.toFixed(2); saveHistoryScale(x); applyHistoryScale(panel); };
         menu.querySelector("#slider-font").oninput = (e) => { let x = getHistoryScale(); x.font = Number(e.target.value); menu.querySelector("#val-font").textContent = x.font.toFixed(2); saveHistoryScale(x); applyHistoryScale(panel); };
 
+        menu.querySelector("#test-deepl-btn").onclick = async (e) => {
+            let btn = e.target;
+            let key = menu.querySelector("#ts-translate-deepl-key").value.trim();
+            if (!key) return;
+            btn.innerText = "...";
+            let isFree = key.endsWith(':fx');
+            let url = isFree ? 'https://api-free.deepl.com/v2/usage' : 'https://api-deepl.com/v2/usage';
+            try {
+                let res = await fetch('https://corsproxy.io/?' + encodeURIComponent(url), {
+                    headers: { 'Authorization': 'DeepL-Auth-Key ' + key }
+                });
+                if (res.ok) { btn.style.backgroundColor = '#4caf50'; btn.style.color = '#fff'; btn.style.borderColor = '#4caf50'; btn.innerText = "成功"; }
+                else { btn.style.backgroundColor = '#f44336'; btn.style.color = '#fff'; btn.style.borderColor = '#f44336'; btn.innerText = "失败"; }
+            } catch(err) { btn.style.backgroundColor = '#f44336'; btn.style.color = '#fff'; btn.style.borderColor = '#f44336'; btn.innerText = "失败"; }
+            setTimeout(() => { btn.style.backgroundColor = ''; btn.style.color = ''; btn.style.borderColor = ''; btn.innerText = "测试"; }, 2000);
+        };
+
+        menu.querySelector("#test-deeplx-btn").onclick = async (e) => {
+            let btn = e.target;
+            let url = menu.querySelector("#ts-translate-deeplx-url").value.trim();
+            if (!url) return;
+            btn.innerText = "...";
+            try {
+                let res = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ text: "test", source_lang: "auto", target_lang: "ZH" })
+                });
+                if (res.ok) {
+                    let data = await res.json();
+                    if (data.code === 200 || data.data) { btn.style.backgroundColor = '#4caf50'; btn.style.color = '#fff'; btn.style.borderColor = '#4caf50'; btn.innerText = "成功"; }
+                    else { btn.style.backgroundColor = '#f44336'; btn.style.color = '#fff'; btn.style.borderColor = '#f44336'; btn.innerText = "失败"; }
+                } else { btn.style.backgroundColor = '#f44336'; btn.style.color = '#fff'; btn.style.borderColor = '#f44336'; btn.innerText = "失败"; }
+            } catch(err) { btn.style.backgroundColor = '#f44336'; btn.style.color = '#fff'; btn.style.borderColor = '#f44336'; btn.innerText = "失败"; }
+            setTimeout(() => { btn.style.backgroundColor = ''; btn.style.color = ''; btn.style.borderColor = ''; btn.innerText = "测试"; }, 2000);
+        };
+
         document.querySelector("#save-icons-btn").onclick = () => {
             saveExtFolderName(document.querySelector("#update-name-input").value.trim() || "Gooseee");
             saveTranslateConfig({
                 provider: document.querySelector("#ts-translate-provider").value,
                 lang: document.querySelector("#ts-translate-lang").value,
-                deeplApiKey: document.querySelector("#ts-translate-deepl-key").value.trim()
+                deeplApiKey: document.querySelector("#ts-translate-deepl-key").value.trim(),
+                deeplxUrl: document.querySelector("#ts-translate-deeplx-url").value.trim()
             });
             saveHistoryIcons({ search: document.querySelector("#icon-input-search").value, top: document.querySelector("#icon-input-top").value, latest: document.querySelector("#icon-input-latest").value, bottom: document.querySelector("#icon-input-bottom").value, opening: document.querySelector("#icon-input-opening").value, translate: document.querySelector("#icon-input-translate").value });
             saveHistoryToasts({
